@@ -1,0 +1,11 @@
+{
+  "extends": "@vue/tsconfig/tsconfig.json",
+  "include": ["worker/**/*", "shared/**/*"],
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/worker.tsbuildinfo",
+    "noUncheckedIndexedAccess": true,
+    "lib": ["ESNext"],
+    "types": ["@cloudflare/vitest-plugin/types"]
+  }
+}

@@ -1,0 +1,19 @@
+/* PrimeVue 4 рассчитан на базовый размер 14px. */
+html {
+  font-size: 14px;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: var(--p-text-color);
+}
+
+.mono {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* Для длинных строк без пробелов: IPv6, URL, значения заголовков. */
+.break-anywhere {
+  overflow-wrap: anywhere;
+}

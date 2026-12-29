@@ -1,0 +1,143 @@
+import { DurableObject } from 'cloudflare:workers'
+import { MAX_REQUESTS } from '../shared/api'
+import type { ApiError, RequestSummary, SessionEvent } from '../shared/api'
+import type { CapturedRequest } from './capture'
+
+type SummaryRow = {
+  id: string
+  method: string
+  ip: string | null
+  received_at: number
+  size: number
+}
+
+type RequestRow = SummaryRow & {
+  url: string
+  origin: string
+  headers: string
+  body: ArrayBuffer
+}
+
+/** Одна сессия: её запросы и открытые вкладки. Имя объекта - GUID сессии. */
+export class Session extends DurableObject<Env> {
+  readonly #sql = this.ctx.storage.sql
+
+  create(): void {
+    this.#sql.exec(`
+      CREATE TABLE IF NOT EXISTS requests (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        method TEXT NOT NULL,
+        url TEXT NOT NULL,
+        ip TEXT,
+        received_at INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        origin TEXT NOT NULL,
+        headers TEXT NOT NULL,
+        body BLOB NOT NULL
+      )
+    `)
+  }
+
+  /** `false`, если такой сессии нет. */
+  capture(request: CapturedRequest): boolean {
+    if (!this.#exists()) return false
+
+    this.#sql.exec(
+      `INSERT INTO requests (id, method, url, ip, received_at, size, origin, headers, body)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      request.id,
+      request.method,
+      request.url,
+      request.ip,
+      request.receivedAt,
+      request.size,
+      JSON.stringify(request.origin),
+      JSON.stringify(request.headers),
+      request.body,
+    )
+    this.#sql.exec(
+      `DELETE FROM requests
+       WHERE seq NOT IN (SELECT seq FROM requests ORDER BY seq DESC LIMIT ?)`,
+      MAX_REQUESTS,
+    )
+
+    const { id, method, ip, receivedAt, size } = request
+    this.#broadcast({ type: 'request-captured', request: { id, method, ip, receivedAt, size } })
+    return true
+  }
+
+  /** Новые сверху; `null`, если такой сессии нет. */
+  list(): RequestSummary[] | null {
+    if (!this.#exists()) return null
+
+    return this.#sql
+      .exec<SummaryRow>('SELECT id, method, ip, received_at, size FROM requests ORDER BY seq DESC')
+      .toArray()
+      .map(toSummary)
+  }
+
+  /** `null`, если нет сессии или запроса в ней. */
+  get(requestId: string): CapturedRequest | null {
+    if (!this.#exists()) return null
+
+    const [row] = this.#sql
+      .exec<RequestRow>(
+        `SELECT id, method, url, ip, received_at, size, origin, headers, body
+         FROM requests WHERE id = ?`,
+        requestId,
+      )
+      .toArray()
+    if (!row) return null
+
+    return {
+      ...toSummary(row),
+      url: row.url,
+      origin: JSON.parse(row.origin),
+      headers: JSON.parse(row.headers),
+      body: row.body,
+    }
+  }
+
+  /** Подключение вкладки по WebSocket. */
+  override fetch(): Response {
+    if (!this.#exists()) {
+      return Response.json({ error: 'session_not_found' } satisfies ApiError, { status: 404 })
+    }
+
+    const { 0: client, 1: server } = new WebSocketPair()
+    // Именно ctx.acceptWebSocket: с ним объект может уснуть при открытых вкладках.
+    this.ctx.acceptWebSocket(server)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  /** Таблицу создаёт только `create()`, поэтому обращение к чужому GUID ничего не записывает. */
+  #exists(): boolean {
+    return (
+      this.#sql
+        .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'requests'")
+        .toArray().length > 0
+    )
+  }
+
+  #broadcast(event: SessionEvent): void {
+    const message = JSON.stringify(event)
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(message)
+      } catch {
+        // Вкладка уже закрывается. При новом подключении она перечитает список.
+      }
+    }
+  }
+}
+
+function toSummary(row: SummaryRow): RequestSummary {
+  return {
+    id: row.id,
+    method: row.method,
+    ip: row.ip,
+    receivedAt: row.received_at,
+    size: row.size,
+  }
+}

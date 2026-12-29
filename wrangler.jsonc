@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "requestview",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "binding": "ASSETS",
+    // Worker должен видеть всё, кроме собранных ассетов: см. «Маршрутизация статики» в CLAUDE.md.
+    "run_worker_first": ["/*", "!/assets/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "SESSIONS", "class_name": "Session" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Session"] }],
+  // Логи вызовов содержат полный URL, а GUID в нём - ключ доступа к сессии.
+  "observability": { "enabled": false }
+}
