@@ -33,16 +33,26 @@ export async function captureRequest(request: IncomingRequest): Promise<Captured
 }
 
 function readHeaders({ headers, cf }: IncomingRequest): RequestHeader[] {
-  return [...headers].map(([name, value]) => ({
-    name,
-    // Cloudflare подменяет accept-encoding, настоящее значение лежит в cf.
-    value: name === 'accept-encoding' ? (cf?.clientAcceptEncoding ?? value) : value,
-    addedByCloudflare: isCloudflareHeader(name),
-  }))
+  return [...headers].map(([name, value]) => {
+    // Cloudflare подменяет accept-encoding. Присланное значение лежит в cf, а если его там нет,
+    // отправитель этот заголовок не присылал.
+    if (name === 'accept-encoding') {
+      const sent = cf?.clientAcceptEncoding
+      return { name, value: sent ?? value, addedByCloudflare: sent === undefined }
+    }
+    return { name, value, addedByCloudflare: isCloudflareHeader(name) }
+  })
 }
 
+const CLOUDFLARE_HEADERS = new Set([
+  // Приходит даже с запросами по HTTP/2, где этого заголовка не бывает.
+  'connection',
+  'x-forwarded-proto',
+  'x-real-ip',
+])
+
 function isCloudflareHeader(name: string): boolean {
-  return name.startsWith('cf-') || name === 'x-forwarded-proto' || name === 'x-real-ip'
+  return name.startsWith('cf-') || CLOUDFLARE_HEADERS.has(name)
 }
 
 async function readBody(request: IncomingRequest): Promise<ArrayBuffer | null> {

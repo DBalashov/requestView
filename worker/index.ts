@@ -11,6 +11,8 @@ const NO_STORE = { 'Cache-Control': 'no-store' }
 
 export default {
   async fetch(request, env): Promise<Response> {
+    if (request.method === 'GET' && isPlainHttp(request)) return redirectToHttps(request)
+
     const { pathname } = new URL(request.url)
 
     if (pathname === '/') {
@@ -27,12 +29,26 @@ export default {
     if (pathname.startsWith('/api/')) {
       const route = parseApiPath(pathname)
       if (!route) return apiError('not_found', 404)
-      return request.method === 'GET' ? handleApi(route, request, env) : methodNotAllowed('GET')
+      if (request.method === 'GET') return handleApi(route, request, env)
+      if (route.kind !== 'request') return methodNotAllowed('GET')
+      if (request.method === 'DELETE') return deleteRequest(route, env)
+      return methodNotAllowed('GET, DELETE')
     }
 
     return env.ASSETS.fetch(request)
   },
 } satisfies ExportedHandler<Env>
+
+/** Заголовок ставит Cloudflare. Локально его нет, поэтому разработка по http не ломается. */
+function isPlainHttp(request: IncomingRequest): boolean {
+  return request.headers.get('X-Forwarded-Proto') === 'http'
+}
+
+function redirectToHttps(request: IncomingRequest): Response {
+  const url = new URL(request.url)
+  url.protocol = 'https:'
+  return Response.redirect(url.href, 301)
+}
 
 async function createSession(env: Env): Promise<Response> {
   const sessionId = crypto.randomUUID()
@@ -82,6 +98,14 @@ async function handleApi(route: ApiRoute, request: IncomingRequest, env: Env): P
       return Response.json(details, { headers: NO_STORE })
     }
   }
+}
+
+async function deleteRequest(
+  { sessionId, requestId }: Extract<ApiRoute, { kind: 'request' }>,
+  env: Env,
+): Promise<Response> {
+  const deleted = await env.SESSIONS.getByName(sessionId).remove(requestId)
+  return deleted ? new Response(null, { status: 204 }) : apiError('request_not_found', 404)
 }
 
 function apiError(error: ApiErrorCode, status: number): Response {

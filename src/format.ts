@@ -1,7 +1,21 @@
 import type { RequestOrigin } from '../shared/api'
 
+/** `12/29/2026, 21:28:39` */
 export function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleString('en-US')
+  // Не hour12: false - с ним полночь выводится как 24:00.
+  return new Date(timestamp).toLocaleString('en-US', { hourCycle: 'h23' })
+}
+
+/** Начало суток по часам пользователя. */
+export function startOfDay(timestamp: number): number {
+  return new Date(timestamp).setHours(0, 0, 0, 0)
+}
+
+/** Для списка: `21:28:39`, а если запрос пришёл не сегодня - `21:28:39, 12/28/2026`. */
+export function formatListDate(timestamp: number, today: number): string {
+  const date = new Date(timestamp)
+  const time = date.toLocaleTimeString('en-US', { hourCycle: 'h23' })
+  return startOfDay(timestamp) === today ? time : `${time}, ${date.toLocaleDateString('en-US')}`
 }
 
 const RELATIVE_UNITS = [

@@ -36,10 +36,9 @@ export interface RequestDetails extends RequestSummary {
 }
 
 /** Сообщение WebSocket. */
-export interface SessionEvent {
-  type: 'request-captured'
-  request: RequestSummary
-}
+export type SessionEvent =
+  | { type: 'request-captured'; request: RequestSummary }
+  | { type: 'request-deleted'; requestId: string }
 
 export type ApiErrorCode = 'session_not_found' | 'request_not_found' | 'not_found' | 'upgrade_required'
 

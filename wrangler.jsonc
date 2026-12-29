@@ -3,6 +3,10 @@
   "name": "requestview",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "wh.sapp.gratis", "custom_domain": true }],
+  // Только свой домен: у адреса на workers.dev были бы те же сессии под другим URL.
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "binding": "ASSETS",
     // Worker должен видеть всё, кроме собранных ассетов: см. «Маршрутизация статики» в CLAUDE.md.

@@ -99,6 +99,19 @@ export class Session extends DurableObject<Env> {
     }
   }
 
+  /** `false`, если нет сессии или запроса в ней. */
+  remove(requestId: string): boolean {
+    if (!this.#exists()) return false
+
+    const deleted = this.#sql
+      .exec('DELETE FROM requests WHERE id = ? RETURNING id', requestId)
+      .toArray()
+    if (!deleted.length) return false
+
+    this.#broadcast({ type: 'request-deleted', requestId })
+    return true
+  }
+
   /** Подключение вкладки по WebSocket. */
   override fetch(): Response {
     if (!this.#exists()) {

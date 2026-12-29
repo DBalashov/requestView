@@ -1,7 +1,7 @@
 import { onScopeDispose, readonly, shallowRef } from 'vue'
-import { MAX_REQUESTS } from '../../shared/api'
-import type { RequestSummary } from '../../shared/api'
-import { fetchRequests, NotFoundError } from '../api'
+import type { RequestSummary, SessionEvent } from '../../shared/api'
+import { deleteRequest, fetchRequests, NotFoundError } from '../api'
+import { applyEvent } from '../requests'
 import { useSessionSocket } from './useSessionSocket'
 
 export type SessionStatus = 'loading' | 'ready' | 'not-found' | 'error'
@@ -12,33 +12,26 @@ export function useSession(sessionId: string) {
   const requests = shallowRef<readonly RequestSummary[]>([])
 
   let loading: AbortController | undefined
-  /** Пришло по WebSocket, пока грузился список: в его снимок могло не попасть. */
-  let arrivedWhileLoading: RequestSummary[] = []
+  /** Случилось, пока грузился список: в его снимок могло не попасть. */
+  let eventsWhileLoading: SessionEvent[] = []
 
-  const socket = useSessionSocket(sessionId, {
-    onOpen: load,
-    onEvent({ request }) {
-      if (loading) arrivedWhileLoading.push(request)
-      add(request)
-    },
-  })
+  const socket = useSessionSocket(sessionId, { onOpen: load, onEvent: handleEvent })
 
-  function add(request: RequestSummary) {
-    if (requests.value.some(({ id }) => id === request.id)) return
-    requests.value = [request, ...requests.value].slice(0, MAX_REQUESTS)
+  function handleEvent(event: SessionEvent) {
+    if (loading) eventsWhileLoading.push(event)
+    requests.value = applyEvent(requests.value, event)
   }
 
   async function load() {
     loading?.abort()
     const controller = new AbortController()
     loading = controller
-    arrivedWhileLoading = []
+    eventsWhileLoading = []
 
     try {
       const loaded = await fetchRequests(sessionId, controller.signal)
       if (controller.signal.aborted) return
-      requests.value = loaded
-      arrivedWhileLoading.forEach(add)
+      requests.value = eventsWhileLoading.reduce(applyEvent, loaded as readonly RequestSummary[])
       status.value = 'ready'
       socket.connect()
     } catch (error) {
@@ -60,9 +53,16 @@ export function useSession(sessionId: string) {
     load()
   }
 
+  /** Бросает ошибку, если сервер не удалил запрос. */
+  async function remove(requestId: string) {
+    await deleteRequest(sessionId, requestId)
+    // Не ждём события: WebSocket может быть сейчас отключён.
+    handleEvent({ type: 'request-deleted', requestId })
+  }
+
   onScopeDispose(() => loading?.abort())
 
   load()
 
-  return { status: readonly(status), requests: readonly(requests), retry }
+  return { status: readonly(status), requests: readonly(requests), retry, remove }
 }

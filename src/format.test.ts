@@ -1,6 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import type { RequestOrigin } from '../shared/api'
-import { formatLocation, formatRelativeDate } from './format'
+import {
+  formatDate,
+  formatListDate,
+  formatLocation,
+  formatRelativeDate,
+  startOfDay,
+} from './format'
+
+describe('formatDate', () => {
+  it('показывает время в 24-часовом формате', () => {
+    expect(formatDate(new Date(2026, 11, 29, 21, 28, 39).getTime())).toBe('12/29/2026, 21:28:39')
+    expect(formatDate(new Date(2026, 11, 29, 0, 5, 9).getTime())).toBe('12/29/2026, 00:05:09')
+  })
+})
+
+describe('formatListDate', () => {
+  const today = startOfDay(new Date(2026, 11, 29, 12).getTime())
+
+  it.each([
+    ['начало сегодняшнего дня', new Date(2026, 11, 29, 0, 0, 0), '00:00:00'],
+    ['конец сегодняшнего дня', new Date(2026, 11, 29, 23, 59, 59), '23:59:59'],
+    ['секунда до полуночи', new Date(2026, 11, 28, 23, 59, 59), '23:59:59, 12/28/2026'],
+    ['тот же день год назад', new Date(2025, 11, 29, 21, 28, 39), '21:28:39, 12/29/2025'],
+  ])('%s', (_, date, expected) => {
+    expect(formatListDate(date.getTime(), today)).toBe(expected)
+  })
+})
 
 describe('formatRelativeDate', () => {
   const NOW = Date.UTC(2026, 0, 10)

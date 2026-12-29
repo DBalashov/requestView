@@ -2,14 +2,17 @@
 import Tag from 'primevue/tag'
 import { MAX_REQUESTS } from '../../shared/api'
 import type { RequestSummary } from '../../shared/api'
-import { formatDate, formatShortId, formatSize } from '../format'
+import { useToday } from '../composables/useToday'
+import { formatListDate, formatShortId, formatSize } from '../format'
 
 const { requests, selectedId } = defineProps<{
   requests: readonly RequestSummary[]
   selectedId: string | null
 }>()
 
-const emit = defineEmits<{ select: [requestId: string] }>()
+const emit = defineEmits<{ select: [requestId: string]; remove: [requestId: string] }>()
+
+const today = useToday()
 </script>
 
 <template>
@@ -24,7 +27,7 @@ const emit = defineEmits<{ select: [requestId: string] }>()
   <!-- Не Listbox: он снимает выбор повторным кликом, а фокус привязывает к номеру строки,
        и новый запрос сдвигал бы его на соседний. -->
   <ul v-else class="m-0 p-0 list-none">
-    <li v-for="request in requests" :key="request.id" class="border-top-1 surface-border">
+    <li v-for="request in requests" :key="request.id" class="row relative border-top-1 surface-border">
       <button
         type="button"
         class="item w-full p-3 border-none text-left line-height-3 cursor-pointer"
@@ -42,9 +45,18 @@ const emit = defineEmits<{ select: [requestId: string] }>()
           {{ request.ip ?? 'Unknown address' }}
         </span>
         <span class="secondary flex gap-3 text-sm">
-          <span>{{ formatDate(request.receivedAt) }}</span>
+          <span>{{ formatListDate(request.receivedAt, today) }}</span>
           <span>{{ formatSize(request.size) }}</span>
         </span>
+      </button>
+      <button
+        type="button"
+        class="remove absolute top-0 right-0 m-2 p-2 border-none cursor-pointer"
+        :aria-label="`Delete request ${formatShortId(request.id)}`"
+        title="Delete"
+        @click="emit('remove', request.id)"
+      >
+        <i class="pi pi-times block" aria-hidden="true" />
       </button>
     </li>
   </ul>
@@ -81,5 +93,36 @@ const emit = defineEmits<{ select: [requestId: string] }>()
 
 .item[aria-current='true'] .secondary {
   color: inherit;
+}
+
+.remove {
+  color: var(--p-text-muted-color);
+  background: none;
+  opacity: 0;
+}
+
+.row:hover .remove,
+.remove:focus-visible {
+  opacity: 1;
+}
+
+.remove:hover {
+  color: var(--p-red-600);
+}
+
+.remove:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+
+.item[aria-current='true'] + .remove {
+  color: var(--p-primary-contrast-color);
+}
+
+/* На сенсорных экранах наведения нет, и скрытый крестик был бы недоступен. */
+@media (hover: none) {
+  .remove {
+    opacity: 1;
+  }
 }
 </style>

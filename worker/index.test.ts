@@ -94,6 +94,23 @@ describe('POST /{guid}', () => {
     })
   })
 
+  it.each([
+    ['присланный', 'br;q=1.0', { value: 'br;q=1.0', addedByCloudflare: false }],
+    ['подставленный Cloudflare', undefined, { value: 'gzip, br', addedByCloudflare: true }],
+  ])('распознаёт accept-encoding: %s', async (_, clientAcceptEncoding, expected) => {
+    const session = await createSession()
+    await call(`/${session}`, {
+      method: 'POST',
+      body: 'x',
+      headers: { 'Accept-Encoding': 'gzip, br' },
+      cf: { clientAcceptEncoding },
+    })
+
+    const [summary] = await list(session)
+    const { headers } = await details(session, summary!.id)
+    expect(headers).toContainEqual({ name: 'accept-encoding', ...expected })
+  })
+
   it('принимает запрос из HTML-формы, хотя браузер считает его навигацией', async () => {
     const session = await createSession()
     const response = await post(session, 'a=1', { 'Sec-Fetch-Mode': 'navigate' })
@@ -135,6 +152,28 @@ describe('POST /{guid}', () => {
   })
 })
 
+describe('незащищённый http', () => {
+  const HTTP = { 'X-Forwarded-Proto': 'http' }
+
+  it.each(['/', `/${UNKNOWN_SESSION}?a=1`, `/api/sessions/${UNKNOWN_SESSION}/requests`])(
+    'перенаправляет GET %s на https',
+    async (path) => {
+      const response = await exports.default.fetch(
+        new Request(`http://requestview.test${path}`, { redirect: 'manual', headers: HTTP }),
+      )
+      expect(response.status).toBe(301)
+      expect(response.headers.get('Location')).toBe(`${ORIGIN}${path}`)
+    },
+  )
+
+  it('принимает POST: старые отправители могут не уметь https', async () => {
+    const session = await createSession()
+
+    expect((await post(session, 'x', HTTP)).status).toBe(200)
+    expect(await list(session)).toHaveLength(1)
+  })
+})
+
 describe('несуществующая сессия', () => {
   it('отвечает 404 и не создаётся от обращений к ней', async () => {
     expect((await post(UNKNOWN_SESSION, 'x')).status).toBe(404)
@@ -173,8 +212,50 @@ describe('API', () => {
   })
 })
 
+describe('DELETE запроса', () => {
+  function remove(sessionId: string, requestId: string) {
+    return call(`/api/sessions/${sessionId}/requests/${requestId}`, { method: 'DELETE' })
+  }
+
+  it('удаляет только указанный запрос', async () => {
+    const session = await createSession()
+    for (const body of ['1', '22', '333']) await post(session, body)
+    const [newest, middle, oldest] = await list(session)
+
+    expect((await remove(session, middle!.id)).status).toBe(204)
+    expect(await list(session)).toEqual([newest, oldest])
+    expect((await call(`/api/sessions/${session}/requests/${middle!.id}`)).status).toBe(404)
+  })
+
+  it('отвечает 404 на повторное удаление', async () => {
+    const session = await createSession()
+    await post(session, 'x')
+    const [summary] = await list(session)
+    await remove(session, summary!.id)
+
+    expect((await remove(session, summary!.id)).status).toBe(404)
+  })
+
+  it('не удаляет запрос чужой сессии', async () => {
+    const owner = await createSession()
+    const stranger = await createSession()
+    await post(owner, 'x')
+    const [summary] = await list(owner)
+
+    expect((await remove(stranger, summary!.id)).status).toBe(404)
+    expect((await remove(UNKNOWN_SESSION, summary!.id)).status).toBe(404)
+    expect(await list(owner)).toHaveLength(1)
+  })
+
+  it('не даёт удалить весь список одним запросом', async () => {
+    const session = await createSession()
+    const response = await call(`/api/sessions/${session}/requests`, { method: 'DELETE' })
+    expect(response.status).toBe(405)
+  })
+})
+
 describe('WebSocket', () => {
-  it('сообщает о новом запросе только своей сессии', async () => {
+  it('сообщает о новых и удалённых запросах только своей сессии', async () => {
     const session = await createSession()
     const other = await createSession()
     const { webSocket } = await call(`/api/sessions/${session}/ws`, {
@@ -188,9 +269,14 @@ describe('WebSocket', () => {
 
     await post(other, 'чужой')
     await post(session, 'свой')
-    await expect.poll(() => events).toHaveLength(1)
+    const [summary] = await list(session)
+    await call(`/api/sessions/${session}/requests/${summary!.id}`, { method: 'DELETE' })
+    await expect.poll(() => events).toHaveLength(2)
 
-    expect(events[0]).toEqual({ type: 'request-captured', request: (await list(session))[0] })
+    expect(events).toEqual([
+      { type: 'request-captured', request: summary },
+      { type: 'request-deleted', requestId: summary!.id },
+    ])
     webSocket!.close()
   })
 

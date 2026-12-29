@@ -1,6 +1,8 @@
 /* PrimeVue 4 рассчитан на базовый размер 14px. */
 html {
   font-size: 14px;
+  /* Обязательно здесь: без этого в сборке пропадают цвета PrimeFlex, заданные через light-dark(). */
+  color-scheme: light;
 }
 
 body {

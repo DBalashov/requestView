@@ -14,6 +14,14 @@ export function fetchRequest(
   return getJson(`/api/sessions/${sessionId}/requests/${requestId}`, signal)
 }
 
+export async function deleteRequest(sessionId: string, requestId: string): Promise<void> {
+  const response = await fetch(`/api/sessions/${sessionId}/requests/${requestId}`, {
+    method: 'DELETE',
+  })
+  // 404 - запроса уже нет: удалили в другой вкладке или вытеснили новые.
+  if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`)
+}
+
 export function openSessionSocket(sessionId: string): WebSocket {
   return new WebSocket(`/api/sessions/${sessionId}/ws`)
 }
