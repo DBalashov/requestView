@@ -55,7 +55,8 @@ function isCloudflareHeader(name: string): boolean {
   return name.startsWith('cf-') || CLOUDFLARE_HEADERS.has(name)
 }
 
-async function readBody(request: IncomingRequest): Promise<ArrayBuffer | null> {
+/** `null`, если тело больше `MAX_BODY_BYTES`. */
+export async function readBody(request: IncomingRequest): Promise<ArrayBuffer | null> {
   if (!request.body) return new ArrayBuffer(0)
 
   // Слишком большое тело всё равно дочитываем, только не храним: если ответить раньше,

@@ -7,19 +7,20 @@ export function parseSessionPath(pathname: string): string | null {
   return SESSION_PATH.exec(pathname)?.[1]?.toLowerCase() ?? null
 }
 
-const API_PATH = new RegExp(`^/api/sessions/(${UUID})/(?:(ws)|requests(?:/(${UUID}))?)$`, 'i')
+const API_PATH = new RegExp(`^/api/sessions/(${UUID})/(?:(ws|response)|requests(?:/(${UUID}))?)$`, 'i')
 
 export type ApiRoute =
   | { kind: 'list'; sessionId: string }
   | { kind: 'request'; sessionId: string; requestId: string }
   | { kind: 'ws'; sessionId: string }
+  | { kind: 'response'; sessionId: string }
 
 export function parseApiPath(pathname: string): ApiRoute | null {
-  const [, session, ws, request] = API_PATH.exec(pathname) ?? []
+  const [, session, resource, request] = API_PATH.exec(pathname) ?? []
   if (!session) return null
 
   const sessionId = session.toLowerCase()
-  if (ws) return { kind: 'ws', sessionId }
+  if (resource) return { kind: resource.toLowerCase() as 'ws' | 'response', sessionId }
   if (request) return { kind: 'request', sessionId, requestId: request.toLowerCase() }
   return { kind: 'list', sessionId }
 }

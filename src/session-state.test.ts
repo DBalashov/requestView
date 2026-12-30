@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_REQUESTS } from '../shared/api'
 import type { RequestSummary, SessionEvent } from '../shared/api'
-import { applyEvent } from './requests'
+import { DEFAULT_RESPONSE } from '../shared/response'
+import { applyEvent } from './session-state'
+import type { SessionState } from './session-state'
 
 function request(id: string): RequestSummary {
   return { id, method: 'POST', ip: null, receivedAt: 0, size: 0 }
@@ -11,7 +13,8 @@ const captured = (id: string): SessionEvent => ({ type: 'request-captured', requ
 const deleted = (id: string): SessionEvent => ({ type: 'request-deleted', requestId: id })
 
 function ids(initial: string[], ...events: SessionEvent[]): string[] {
-  return events.reduce(applyEvent, initial.map(request) as readonly RequestSummary[]).map(({ id }) => id)
+  const state: SessionState = { requests: initial.map(request), response: DEFAULT_RESPONSE }
+  return events.reduce(applyEvent, state).requests.map(({ id }) => id)
 }
 
 describe('applyEvent', () => {
@@ -34,5 +37,11 @@ describe('applyEvent', () => {
   it('не возвращает запрос, который пришёл и был удалён во время загрузки списка', () => {
     expect(ids(['b', 'a'], captured('b'), deleted('b'))).toEqual(['a'])
     expect(ids(['a'], captured('b'), deleted('b'))).toEqual(['a'])
+  })
+
+  it('меняет настройки ответа, не трогая запросы', () => {
+    const state: SessionState = { requests: [request('a')], response: DEFAULT_RESPONSE }
+    const response = { status: 503, body: '{}' }
+    expect(applyEvent(state, { type: 'response-changed', response })).toEqual({ ...state, response })
   })
 })

@@ -1,25 +1,35 @@
-import { onScopeDispose, readonly, shallowRef } from 'vue'
-import type { RequestSummary, SessionEvent } from '../../shared/api'
-import { deleteRequest, fetchRequests, NotFoundError } from '../api'
-import { applyEvent } from '../requests'
+import { computed, onScopeDispose, readonly, shallowRef } from 'vue'
+import type { SessionEvent } from '../../shared/api'
+import { DEFAULT_RESPONSE } from '../../shared/response'
+import type { ResponseSettings } from '../../shared/response'
+import {
+  deleteRequest,
+  fetchRequests,
+  fetchResponseSettings,
+  NotFoundError,
+  saveResponseSettings,
+} from '../api'
+import { applyEvent } from '../session-state'
+import type { SessionState } from '../session-state'
 import { useSessionSocket } from './useSessionSocket'
 
 export type SessionStatus = 'loading' | 'ready' | 'not-found' | 'error'
 
-/** Список запросов сессии, который обновляется сам. */
+/** Список запросов и настройки ответа сессии, которые обновляются сами. */
 export function useSession(sessionId: string) {
   const status = shallowRef<SessionStatus>('loading')
-  const requests = shallowRef<readonly RequestSummary[]>([])
+  const state = shallowRef<SessionState>({ requests: [], response: DEFAULT_RESPONSE })
 
   let loading: AbortController | undefined
-  /** Случилось, пока грузился список: в его снимок могло не попасть. */
+  /** Случилось, пока грузилась сессия: в её снимок могло не попасть. */
   let eventsWhileLoading: SessionEvent[] = []
+  let saving: Promise<void> = Promise.resolve()
 
   const socket = useSessionSocket(sessionId, { onOpen: load, onEvent: handleEvent })
 
   function handleEvent(event: SessionEvent) {
     if (loading) eventsWhileLoading.push(event)
-    requests.value = applyEvent(requests.value, event)
+    state.value = applyEvent(state.value, event)
   }
 
   async function load() {
@@ -29,9 +39,12 @@ export function useSession(sessionId: string) {
     eventsWhileLoading = []
 
     try {
-      const loaded = await fetchRequests(sessionId, controller.signal)
+      const [requests, response] = await Promise.all([
+        fetchRequests(sessionId, controller.signal),
+        fetchResponseSettings(sessionId, controller.signal),
+      ])
       if (controller.signal.aborted) return
-      requests.value = eventsWhileLoading.reduce(applyEvent, loaded as readonly RequestSummary[])
+      state.value = eventsWhileLoading.reduce(applyEvent, { requests, response })
       status.value = 'ready'
       socket.connect()
     } catch (error) {
@@ -53,16 +66,34 @@ export function useSession(sessionId: string) {
     load()
   }
 
-  /** Бросает ошибку, если сервер не удалил запрос. */
+  // Обе операции бросают ошибку, если сервер их не выполнил. События от сервера они
+  // не ждут: WebSocket может быть сейчас отключён.
+
   async function remove(requestId: string) {
     await deleteRequest(sessionId, requestId)
-    // Не ждём события: WebSocket может быть сейчас отключён.
     handleEvent({ type: 'request-deleted', requestId })
+  }
+
+  function saveResponse(response: ResponseSettings): Promise<void> {
+    // По очереди: иначе более раннее сохранение могло бы дойти последним.
+    const save = async () => {
+      await saveResponseSettings(sessionId, response)
+      handleEvent({ type: 'response-changed', response })
+    }
+    saving = saving.then(save, save)
+    return saving
   }
 
   onScopeDispose(() => loading?.abort())
 
   load()
 
-  return { status: readonly(status), requests: readonly(requests), retry, remove }
+  return {
+    status: readonly(status),
+    requests: computed(() => state.value.requests),
+    response: computed(() => state.value.response),
+    retry,
+    remove,
+    saveResponse,
+  }
 }

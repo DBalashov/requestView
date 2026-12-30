@@ -2,6 +2,7 @@ import { exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { MAX_REQUESTS } from '../shared/api'
 import type { RequestDetails, RequestSummary, SessionEvent } from '../shared/api'
+import type { ResponseSettings } from '../shared/response'
 import { MAX_BODY_BYTES } from './capture'
 
 const ORIGIN = 'https://requestview.test'
@@ -212,6 +213,89 @@ describe('API', () => {
   })
 })
 
+describe('настраиваемый ответ', () => {
+  function configure(sessionId: string, settings: unknown) {
+    return call(`/api/sessions/${sessionId}/response`, {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    })
+  }
+
+  async function configured(sessionId: string): Promise<ResponseSettings> {
+    return (await call(`/api/sessions/${sessionId}/response`)).json()
+  }
+
+  it('по умолчанию 200 с пустым телом', async () => {
+    expect(await configured(await createSession())).toEqual({ status: 200, body: '' })
+  })
+
+  it('отвечает заданным кодом и JSON без искажений', async () => {
+    const session = await createSession()
+    const body = '{ "id": 12345678901234567890, "text": "привет" }'
+    expect((await configure(session, { status: 201, body })).status).toBe(204)
+    expect(await configured(session)).toEqual({ status: 201, body })
+
+    const response = await post(session, 'x')
+    expect(response.status).toBe(201)
+    expect(response.headers.get('Content-Type')).toBe('application/json')
+    expect(await response.text()).toBe(body)
+    expect(await list(session)).toHaveLength(1)
+  })
+
+  it.each([
+    ['пустой', ''],
+    ['из пробелов', '  \n'],
+    ['невалидный', '{"a":1'],
+  ])('%s JSON: сохраняется, но тело ответа пустое', async (_, body) => {
+    const session = await createSession()
+    await configure(session, { status: 503, body })
+
+    const response = await post(session, 'x')
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Content-Type')).toBeNull()
+    expect(await response.text()).toBe('')
+    expect(await configured(session)).toEqual({ status: 503, body })
+  })
+
+  it.each([200, 204, 205, 301, 304, 404, 599])('отвечает кодом %d', async (status) => {
+    const session = await createSession()
+    await configure(session, { status, body: '{"ok":true}' })
+
+    const response = await post(session, 'x')
+    expect(response.status).toBe(status)
+    expect(await response.text()).toBe([204, 205, 304].includes(status) ? '' : '{"ok":true}')
+  })
+
+  it.each([
+    [{ status: 199, body: '' }],
+    [{ status: 600, body: '' }],
+    [{ status: 200.5, body: '' }],
+    [{ status: '200', body: '' }],
+    [{ status: 200 }],
+    [null],
+  ])('не принимает %j', async (settings) => {
+    const session = await createSession()
+    expect((await configure(session, settings)).status).toBe(400)
+    expect(await configured(session)).toEqual({ status: 200, body: '' })
+  })
+
+  it('не действует на другие сессии', async () => {
+    const session = await createSession()
+    const other = await createSession()
+    await configure(session, { status: 500, body: '' })
+
+    expect((await post(other, 'x')).status).toBe(200)
+    expect((await configure(UNKNOWN_SESSION, { status: 200, body: '' })).status).toBe(404)
+    expect((await post(UNKNOWN_SESSION, 'x')).status).toBe(404)
+  })
+
+  it('не принимает слишком большое тело ответа', async () => {
+    const session = await createSession()
+    const body = 'x'.repeat(MAX_BODY_BYTES)
+    expect((await configure(session, { status: 200, body })).status).toBe(413)
+  })
+})
+
 describe('DELETE запроса', () => {
   function remove(sessionId: string, requestId: string) {
     return call(`/api/sessions/${sessionId}/requests/${requestId}`, { method: 'DELETE' })
@@ -255,7 +339,7 @@ describe('DELETE запроса', () => {
 })
 
 describe('WebSocket', () => {
-  it('сообщает о новых и удалённых запросах только своей сессии', async () => {
+  it('сообщает об изменениях только своей сессии', async () => {
     const session = await createSession()
     const other = await createSession()
     const { webSocket } = await call(`/api/sessions/${session}/ws`, {
@@ -271,11 +355,17 @@ describe('WebSocket', () => {
     await post(session, 'свой')
     const [summary] = await list(session)
     await call(`/api/sessions/${session}/requests/${summary!.id}`, { method: 'DELETE' })
-    await expect.poll(() => events).toHaveLength(2)
+    const response: ResponseSettings = { status: 202, body: '{}' }
+    await call(`/api/sessions/${session}/response`, {
+      method: 'PUT',
+      body: JSON.stringify(response),
+    })
+    await expect.poll(() => events).toHaveLength(3)
 
     expect(events).toEqual([
       { type: 'request-captured', request: summary },
       { type: 'request-deleted', requestId: summary!.id },
+      { type: 'response-changed', response },
     ])
     webSocket!.close()
   })

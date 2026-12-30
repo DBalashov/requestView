@@ -1,6 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_REQUESTS } from '../shared/api'
 import type { ApiError, RequestSummary, SessionEvent } from '../shared/api'
+import { DEFAULT_RESPONSE } from '../shared/response'
+import type { ResponseSettings } from '../shared/response'
 import type { CapturedRequest } from './capture'
 
 type SummaryRow = {
@@ -17,6 +19,8 @@ type RequestRow = SummaryRow & {
   headers: string
   body: ArrayBuffer
 }
+
+const RESPONSE_KEY = 'response'
 
 /** Одна сессия: её запросы и открытые вкладки. Имя объекта - GUID сессии. */
 export class Session extends DurableObject<Env> {
@@ -39,9 +43,9 @@ export class Session extends DurableObject<Env> {
     `)
   }
 
-  /** `false`, если такой сессии нет. */
-  capture(request: CapturedRequest): boolean {
-    if (!this.#exists()) return false
+  /** Возвращает, чем ответить отправителю; `null`, если такой сессии нет. */
+  capture(request: CapturedRequest): ResponseSettings | null {
+    if (!this.#exists()) return null
 
     this.#sql.exec(
       `INSERT INTO requests (id, method, url, ip, received_at, size, origin, headers, body)
@@ -64,7 +68,7 @@ export class Session extends DurableObject<Env> {
 
     const { id, method, ip, receivedAt, size } = request
     this.#broadcast({ type: 'request-captured', request: { id, method, ip, receivedAt, size } })
-    return true
+    return this.#response()
   }
 
   /** Новые сверху; `null`, если такой сессии нет. */
@@ -110,6 +114,24 @@ export class Session extends DurableObject<Env> {
 
     this.#broadcast({ type: 'request-deleted', requestId })
     return true
+  }
+
+  /** `null`, если такой сессии нет. */
+  getResponse(): ResponseSettings | null {
+    return this.#exists() ? this.#response() : null
+  }
+
+  /** `false`, если такой сессии нет. */
+  setResponse(response: ResponseSettings): boolean {
+    if (!this.#exists()) return false
+
+    this.ctx.storage.kv.put(RESPONSE_KEY, response)
+    this.#broadcast({ type: 'response-changed', response })
+    return true
+  }
+
+  #response(): ResponseSettings {
+    return this.ctx.storage.kv.get<ResponseSettings>(RESPONSE_KEY) ?? DEFAULT_RESPONSE
   }
 
   /** Подключение вкладки по WebSocket. */

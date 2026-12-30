@@ -1,4 +1,5 @@
 import type { RequestDetails, RequestSummary } from '../shared/api'
+import type { ResponseSettings } from '../shared/response'
 
 export class NotFoundError extends Error {}
 
@@ -12,6 +13,25 @@ export function fetchRequest(
   signal: AbortSignal,
 ): Promise<RequestDetails> {
   return getJson(`/api/sessions/${sessionId}/requests/${requestId}`, signal)
+}
+
+export function fetchResponseSettings(
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<ResponseSettings> {
+  return getJson(`/api/sessions/${sessionId}/response`, signal)
+}
+
+export async function saveResponseSettings(
+  sessionId: string,
+  settings: ResponseSettings,
+): Promise<void> {
+  const response = await fetch(`/api/sessions/${sessionId}/response`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
 export async function deleteRequest(sessionId: string, requestId: string): Promise<void> {

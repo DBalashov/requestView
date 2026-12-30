@@ -1,3 +1,5 @@
+import { isJson } from '../shared/response'
+
 export interface JsonToken {
   type: 'key' | 'string' | 'number' | 'literal' | 'plain'
   text: string
@@ -72,15 +74,6 @@ export function formatJson(source: string): JsonToken[] | null {
   }
 
   return tokens
-}
-
-function isJson(source: string): boolean {
-  try {
-    JSON.parse(source)
-    return true
-  } catch {
-    return false
-  }
 }
 
 function isWhitespace(char: string | undefined): boolean {

@@ -1,13 +1,22 @@
 import type { ApiError, ApiErrorCode, RequestDetails } from '../shared/api'
 import { parseApiPath, parseSessionPath } from '../shared/routes'
 import type { ApiRoute } from '../shared/routes'
-import { captureRequest } from './capture'
+import { forbidsBody, isJson, isResponseStatus } from '../shared/response'
+import type { ResponseSettings } from '../shared/response'
+import { captureRequest, readBody } from './capture'
 import type { IncomingRequest } from './capture'
 
 export { Session } from './session'
 
 // В ответах API лежат чужие данные, в том числе пароли и токены.
 const NO_STORE = { 'Cache-Control': 'no-store' }
+
+const API_METHODS: Record<ApiRoute['kind'], readonly string[]> = {
+  ws: ['GET'],
+  list: ['GET'],
+  request: ['GET', 'DELETE'],
+  response: ['GET', 'PUT'],
+}
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -29,10 +38,11 @@ export default {
     if (pathname.startsWith('/api/')) {
       const route = parseApiPath(pathname)
       if (!route) return apiError('not_found', 404)
-      if (request.method === 'GET') return handleApi(route, request, env)
-      if (route.kind !== 'request') return methodNotAllowed('GET')
-      if (request.method === 'DELETE') return deleteRequest(route, env)
-      return methodNotAllowed('GET, DELETE')
+
+      const methods = API_METHODS[route.kind]
+      return methods.includes(request.method)
+        ? handleApi(route, request, env)
+        : methodNotAllowed(methods.join(', '))
     }
 
     return env.ASSETS.fetch(request)
@@ -70,8 +80,14 @@ async function receive(request: IncomingRequest, env: Env, sessionId: string): P
   const captured = await captureRequest(request)
   if (!captured) return new Response(null, { status: 413 })
 
-  const saved = await env.SESSIONS.getByName(sessionId).capture(captured)
-  return new Response(null, { status: saved ? 200 : 404 })
+  const response = await env.SESSIONS.getByName(sessionId).capture(captured)
+  return response ? replyToSender(response) : new Response(null, { status: 404 })
+}
+
+function replyToSender({ status, body }: ResponseSettings): Response {
+  if (forbidsBody(status) || !isJson(body)) return new Response(null, { status })
+  // Текст уходит как введён: JSON.stringify исказил бы большие числа.
+  return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
 }
 
 async function handleApi(route: ApiRoute, request: IncomingRequest, env: Env): Promise<Response> {
@@ -89,7 +105,18 @@ async function handleApi(route: ApiRoute, request: IncomingRequest, env: Env): P
         : apiError('session_not_found', 404)
     }
 
+    case 'response': {
+      if (request.method === 'PUT') return changeResponse(route.sessionId, request, env)
+
+      const response = await session.getResponse()
+      return response
+        ? Response.json(response, { headers: NO_STORE })
+        : apiError('session_not_found', 404)
+    }
+
     case 'request': {
+      if (request.method === 'DELETE') return deleteRequest(route, env)
+
       const captured = await session.get(route.requestId)
       if (!captured) return apiError('request_not_found', 404)
 
@@ -106,6 +133,28 @@ async function deleteRequest(
 ): Promise<Response> {
   const deleted = await env.SESSIONS.getByName(sessionId).remove(requestId)
   return deleted ? new Response(null, { status: 204 }) : apiError('request_not_found', 404)
+}
+
+async function changeResponse(
+  sessionId: string,
+  request: IncomingRequest,
+  env: Env,
+): Promise<Response> {
+  const body = await readBody(request)
+  if (!body) return apiError('too_large', 413)
+
+  const response = parseResponseSettings(new TextDecoder().decode(body))
+  if (!response) return apiError('invalid_response', 400)
+
+  const saved = await env.SESSIONS.getByName(sessionId).setResponse(response)
+  return saved ? new Response(null, { status: 204 }) : apiError('session_not_found', 404)
+}
+
+function parseResponseSettings(source: string): ResponseSettings | null {
+  if (!isJson(source)) return null
+  const settings = JSON.parse(source) as Partial<ResponseSettings> | null
+  if (!isResponseStatus(settings?.status) || typeof settings.body !== 'string') return null
+  return { status: settings.status, body: settings.body }
 }
 
 function apiError(error: ApiErrorCode, status: number): Response {

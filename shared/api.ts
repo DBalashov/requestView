@@ -1,3 +1,5 @@
+import type { ResponseSettings } from './response'
+
 /** Сколько последних запросов хранит сессия. */
 export const MAX_REQUESTS = 50
 
@@ -39,8 +41,15 @@ export interface RequestDetails extends RequestSummary {
 export type SessionEvent =
   | { type: 'request-captured'; request: RequestSummary }
   | { type: 'request-deleted'; requestId: string }
+  | { type: 'response-changed'; response: ResponseSettings }
 
-export type ApiErrorCode = 'session_not_found' | 'request_not_found' | 'not_found' | 'upgrade_required'
+export type ApiErrorCode =
+  | 'session_not_found'
+  | 'request_not_found'
+  | 'not_found'
+  | 'upgrade_required'
+  | 'invalid_response'
+  | 'too_large'
 
 export interface ApiError {
   error: ApiErrorCode

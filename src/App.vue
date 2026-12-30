@@ -4,16 +4,18 @@ import Message from 'primevue/message'
 import Toast from 'primevue/toast'
 import { useToast } from 'primevue/usetoast'
 import { nextTick, shallowRef, useTemplateRef } from 'vue'
+import type { ResponseSettings } from '../shared/response'
 import { parseSessionPath } from '../shared/routes'
 import RequestDetails from './components/RequestDetails.vue'
 import RequestList from './components/RequestList.vue'
+import ResponseForm from './components/ResponseForm.vue'
 import SessionUrl from './components/SessionUrl.vue'
 import { useSession } from './composables/useSession'
 
 const sessionId = parseSessionPath(location.pathname)
 if (!sessionId) throw new Error('The page must be opened at /{guid}')
 
-const { status, requests, retry, remove } = useSession(sessionId)
+const { status, requests, response, retry, remove, saveResponse } = useSession(sessionId)
 const toast = useToast()
 
 const selectedId = shallowRef<string | null>(null)
@@ -32,8 +34,20 @@ async function removeRequest(requestId: string) {
     await remove(requestId)
     if (selectedId.value === requestId) selectedId.value = null
   } catch {
-    toast.add({ severity: 'error', summary: "Couldn't delete the request", life: 4_000 })
+    showError("Couldn't delete the request")
   }
+}
+
+async function changeResponse(settings: ResponseSettings) {
+  try {
+    await saveResponse(settings)
+  } catch {
+    showError("Couldn't save the response")
+  }
+}
+
+function showError(summary: string) {
+  toast.add({ severity: 'error', summary, life: 4_000 })
 }
 </script>
 
@@ -42,15 +56,18 @@ async function removeRequest(requestId: string) {
 
   <div v-if="status === 'ready'" class="flex flex-column md:flex-row md:h-screen">
     <aside
-      class="surface-50 surface-border border-bottom-1 md:border-bottom-none md:border-right-1 md:w-25rem md:flex-shrink-0 md:overflow-y-auto"
+      class="flex flex-column surface-50 surface-border border-bottom-1 md:border-bottom-none md:border-right-1 md:w-25rem md:flex-shrink-0"
       aria-label="Requests"
     >
-      <RequestList
-        :requests="requests"
-        :selected-id="selectedId"
-        @select="select"
-        @remove="removeRequest"
-      />
+      <div class="flex-1 min-h-0 overflow-y-auto">
+        <RequestList
+          :requests="requests"
+          :selected-id="selectedId"
+          @select="select"
+          @remove="removeRequest"
+        />
+      </div>
+      <ResponseForm :response="response" @save="changeResponse" />
     </aside>
     <main ref="main" class="flex-1 min-w-0 md:overflow-y-auto">
       <RequestDetails v-if="selectedId" :session-id="sessionId" :request-id="selectedId" />
