@@ -9,7 +9,7 @@ import { parseSessionPath } from '../shared/routes'
 import RequestDetails from './components/RequestDetails.vue'
 import RequestList from './components/RequestList.vue'
 import ResponseForm from './components/ResponseForm.vue'
-import SessionUrl from './components/SessionUrl.vue'
+import SessionAddresses from './components/SessionAddresses.vue'
 import { useSession } from './composables/useSession'
 
 const sessionId = parseSessionPath(location.pathname)
@@ -72,7 +72,7 @@ function showError(summary: string) {
     <main ref="main" class="flex-1 min-w-0 md:overflow-y-auto">
       <RequestDetails v-if="selectedId" :session-id="sessionId" :request-id="selectedId" />
       <div v-else class="p-4">
-        <SessionUrl :session-id="sessionId" />
+        <SessionAddresses :session-id="sessionId" />
       </div>
     </main>
   </div>

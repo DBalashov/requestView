@@ -6,6 +6,7 @@ import type { RequestDetails } from '../../shared/api'
 import { decodeBody } from '../body'
 import { formatJson } from '../json'
 import type { JsonToken } from '../json'
+import CodeBlock from './CodeBlock.vue'
 import CopyButton from './CopyButton.vue'
 
 const { request } = defineProps<{ request: RequestDetails }>()
@@ -50,24 +51,13 @@ const tokens = computed<JsonToken[]>(() => {
       This body isn't text, so it is shown as Base64.
     </Message>
 
-    <pre
-      class="body mono m-0 p-3 border-1 surface-border border-round line-height-3"
-      :class="{ wrapped: wrapsLines }"
-    ><span v-for="(token, index) in tokens" :key="index" :class="token.type">{{ token.text }}</span></pre>
+    <CodeBlock :wraps="wrapsLines">
+      <span v-for="(token, index) in tokens" :key="index" :class="token.type">{{ token.text }}</span>
+    </CodeBlock>
   </template>
 </template>
 
 <style scoped>
-.body {
-  overflow-x: auto;
-  background: var(--p-surface-50);
-}
-
-.wrapped {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .key {
   color: var(--p-blue-700);
 }

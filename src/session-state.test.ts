@@ -6,7 +6,7 @@ import { applyEvent } from './session-state'
 import type { SessionState } from './session-state'
 
 function request(id: string): RequestSummary {
-  return { id, method: 'POST', ip: null, receivedAt: 0, size: 0 }
+  return { id, method: 'POST', ip: null, receivedAt: 0, size: 0, email: null }
 }
 
 const captured = (id: string): SessionEvent => ({ type: 'request-captured', request: request(id) })

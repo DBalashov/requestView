@@ -1,15 +1,18 @@
 import type { ApiError, ApiErrorCode, RequestDetails } from '../shared/api'
-import { parseApiPath, parseSessionPath } from '../shared/routes'
+import { parseApiPath, parseSessionEmailAddress, parseSessionPath } from '../shared/routes'
 import type { ApiRoute } from '../shared/routes'
 import { forbidsBody, isJson, isResponseStatus } from '../shared/response'
 import type { ResponseSettings } from '../shared/response'
-import { captureRequest, readBody } from './capture'
+import { captureRequest, MAX_BODY_BYTES, readBody } from './capture'
 import type { IncomingRequest } from './capture'
+import { captureEmail } from './email'
 
 export { Session } from './session'
 
 // В ответах API лежат чужие данные, в том числе пароли и токены.
 const NO_STORE = { 'Cache-Control': 'no-store' }
+
+const UNKNOWN_ADDRESS = 'Address does not exist'
 
 const API_METHODS: Record<ApiRoute['kind'], readonly string[]> = {
   ws: ['GET'],
@@ -46,6 +49,19 @@ export default {
     }
 
     return env.ASSETS.fetch(request)
+  },
+
+  /**
+   * Отклонённое письмо отправителю вернёт его сервер. Ошибку здесь не ловим: на неё Cloudflare
+   * отвечает временным отказом, и письмо придёт ещё раз.
+   */
+  async email(message, env): Promise<void> {
+    const sessionId = parseSessionEmailAddress(message.to)
+    if (!sessionId) return message.setReject(UNKNOWN_ADDRESS)
+    if (message.rawSize > MAX_BODY_BYTES) return message.setReject('Message is too large')
+
+    const saved = await env.SESSIONS.getByName(sessionId).capture(await captureEmail(message))
+    if (!saved) message.setReject(UNKNOWN_ADDRESS)
   },
 } satisfies ExportedHandler<Env>
 

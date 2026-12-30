@@ -1,9 +1,12 @@
-import { exports } from 'cloudflare:workers'
+import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
+import { env, exports } from 'cloudflare:workers'
 import { describe, expect, it } from 'vitest'
 import { MAX_REQUESTS } from '../shared/api'
 import type { RequestDetails, RequestSummary, SessionEvent } from '../shared/api'
 import type { ResponseSettings } from '../shared/response'
+import { sessionEmailAddress } from '../shared/routes'
 import { MAX_BODY_BYTES } from './capture'
+import worker from './index'
 
 const ORIGIN = 'https://requestview.test'
 const UNKNOWN_SESSION = '00000000-0000-4000-8000-000000000000'
@@ -27,6 +30,25 @@ async function list(sessionId: string): Promise<RequestSummary[]> {
 
 async function details(sessionId: string, requestId: string): Promise<RequestDetails> {
   return (await call(`/api/sessions/${sessionId}/requests/${requestId}`)).json()
+}
+
+/** Доставляет письмо в Worker; возвращает причину отказа или `null`, если письмо принято. */
+async function sendEmail(
+  to: string,
+  source: string | Uint8Array<ArrayBuffer>,
+  from = 'bounce@example.com',
+): Promise<string | null> {
+  const raw = typeof source === 'string' ? new TextEncoder().encode(source) : source
+  let rejection: string | null = null
+  const message = {
+    from,
+    to,
+    raw: new Blob([raw]).stream(),
+    rawSize: raw.byteLength,
+    setReject: (reason: string) => void (rejection = reason),
+  }
+  await worker.email(message as unknown as ForwardableEmailMessage, env)
+  return rejection
 }
 
 describe('GET /', () => {
@@ -378,5 +400,140 @@ describe('WebSocket', () => {
       headers: { Upgrade: 'websocket' },
     })
     expect(response.status).toBe(404)
+  })
+})
+
+describe('письма', () => {
+  const EMAIL = [
+    'Received: from mail.example.com by cloudflare-email.net (cloudflare) id 1',
+    'Authentication-Results: mx.cloudflare.net; spf=pass',
+    'Authentication-Results: mx.cloudflare.net; dkim=pass',
+    'Received: from laptop by mail.example.com',
+    'From: =?utf-8?B?0JDQu9C40YHQsA==?= <alice@example.com>',
+    'Subject: =?utf-8?B?0J/RgNC40LLQtdGC?=',
+    '',
+    'Текст: не заголовок',
+    '',
+  ].join('\r\n')
+
+  it('сохраняет исходник без изменений, а отправителя и тему раскодирует', async () => {
+    const session = await createSession()
+    expect(await sendEmail(sessionEmailAddress(session), EMAIL)).toBeNull()
+
+    const [summary] = await list(session)
+    expect(summary).toMatchObject({
+      method: 'EMAIL',
+      ip: null,
+      size: new TextEncoder().encode(EMAIL).byteLength,
+      email: {
+        from: 'Алиса <alice@example.com>',
+        envelopeFrom: 'bounce@example.com',
+        subject: 'Привет',
+      },
+    })
+
+    const saved = await details(session, summary!.id)
+    expect(saved.url).toBe(sessionEmailAddress(session))
+    expect(new TextDecoder().decode(Uint8Array.fromBase64(saved.bodyBase64))).toBe(EMAIL)
+  })
+
+  it('сохраняет порядок заголовков и не выдаёт присланные за заголовки Cloudflare', async () => {
+    const session = await createSession()
+    await sendEmail(sessionEmailAddress(session), EMAIL)
+
+    const [summary] = await list(session)
+    const { headers } = await details(session, summary!.id)
+    expect(headers.map(({ name, addedByCloudflare }) => [name, addedByCloudflare])).toEqual([
+      ['Received', true],
+      ['Authentication-Results', true],
+      ['Authentication-Results', false],
+      ['Received', false],
+      ['From', false],
+      ['Subject', false],
+    ])
+  })
+
+  it.each([
+    ['без заголовка From', 'Subject: x\n\nbody', 'bounce@example.com', 'bounce@example.com'],
+    ['с пустым конвертом', 'From: a@example.com\n\nbody', '', 'a@example.com'],
+    ['без тела', 'From: a@example.com', 'bounce@example.com', 'a@example.com'],
+    ['пустое', '', '', ''],
+  ])('принимает письмо %s', async (_, source, envelopeFrom, from) => {
+    const session = await createSession()
+    expect(await sendEmail(sessionEmailAddress(session), source, envelopeFrom)).toBeNull()
+
+    const [summary] = await list(session)
+    expect(summary!.email).toMatchObject({ from, envelopeFrom })
+  })
+
+  it('не различает регистр адреса и не зависит от домена', async () => {
+    const session = await createSession()
+    expect(await sendEmail(`${session.toUpperCase()}@mail.example.com`, EMAIL)).toBeNull()
+    expect(await list(session)).toHaveLength(1)
+  })
+
+  it.each([
+    ['адрес без GUID', 'info@wh.sapp.gratis'],
+    ['GUID с лишними символами', `x${UNKNOWN_SESSION}@wh.sapp.gratis`],
+    ['несуществующую сессию', `${UNKNOWN_SESSION}@wh.sapp.gratis`],
+  ])('отклоняет %s', async (_, address) => {
+    expect(await sendEmail(address, EMAIL)).toBe('Address does not exist')
+    expect((await call(`/api/sessions/${UNKNOWN_SESSION}/requests`)).status).toBe(404)
+  })
+
+  it('принимает письмо предельного размера и отклоняет большее', async () => {
+    const session = await createSession()
+    const address = sessionEmailAddress(session)
+
+    expect(await sendEmail(address, new Uint8Array(MAX_BODY_BYTES))).toBeNull()
+    expect(await sendEmail(address, new Uint8Array(MAX_BODY_BYTES + 1))).toBe('Message is too large')
+    expect(await list(session)).toHaveLength(1)
+  })
+
+  it('сохраняет письмо, заголовки которого превышают пределы парсера', async () => {
+    const session = await createSession()
+    const source = 'a:\n'.repeat(40_000)
+
+    expect(await sendEmail(sessionEmailAddress(session), source)).toBeNull()
+    const [summary] = await list(session)
+    expect(summary!.email).toEqual({
+      from: 'bounce@example.com',
+      envelopeFrom: 'bounce@example.com',
+      subject: '',
+    })
+  })
+
+  it('лежат в одном списке с запросами и не зависят от настроек ответа', async () => {
+    const session = await createSession()
+    await call(`/api/sessions/${session}/response`, {
+      method: 'PUT',
+      body: JSON.stringify({ status: 500, body: '' }),
+    })
+    await post(session, 'x')
+    expect(await sendEmail(sessionEmailAddress(session), EMAIL)).toBeNull()
+
+    const requests = await list(session)
+    expect(requests.map(({ method, email }) => [method, email !== null])).toEqual([
+      ['EMAIL', true],
+      ['POST', false],
+    ])
+  })
+})
+
+describe('сессия, созданная до приёма писем', () => {
+  it('сохраняет старые запросы и принимает письма', async () => {
+    const session = await createSession()
+    await post(session, 'старый')
+    const before = await list(session)
+
+    const stub = env.SESSIONS.getByName(session)
+    await runInDurableObject(stub, (_, { storage }) => {
+      storage.sql.exec('ALTER TABLE requests DROP COLUMN email')
+    })
+    await evictDurableObject(stub)
+
+    expect(await list(session)).toEqual(before)
+    expect(await sendEmail(sessionEmailAddress(session), 'Subject: new\n\nbody')).toBeNull()
+    expect((await list(session)).map(({ method }) => method)).toEqual(['EMAIL', 'POST'])
   })
 })

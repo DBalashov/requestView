@@ -4,6 +4,9 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "routes": [{ "pattern": "wh.sapp.gratis", "custom_domain": true }],
+  // Вся почта домена и поддомена wh, для которой нет отдельного правила. Задать здесь
+  // *@wh.sapp.gratis нельзя: catch-all бывает только у основного домена.
+  "addresses": ["*@sapp.gratis"],
   // Только свой домен: у адреса на workers.dev были бы те же сессии под другим URL.
   "workers_dev": false,
   "preview_urls": false,

@@ -21,16 +21,25 @@ const cloudflareHeaders = computed(() => request.headers.filter((h) => h.addedBy
         <code class="mono break-anywhere line-height-3">{{ request.url }}</code>
       </div>
       <dl class="m-0">
-        <PropertyRow label="Host">
-          <span class="mono">{{ request.ip ?? 'Unknown address' }}</span>
-          <span v-if="request.origin.httpProtocol" class="ml-3">
-            {{ request.origin.httpProtocol }}
-          </span>
-        </PropertyRow>
-        <PropertyRow label="Location">
-          {{ location ?? 'Unknown' }}
-          <div v-if="request.origin.organization">{{ request.origin.organization }}</div>
-        </PropertyRow>
+        <template v-if="request.email">
+          <PropertyRow label="From">{{ request.email.from || 'Unknown sender' }}</PropertyRow>
+          <PropertyRow label="Envelope from">
+            {{ request.email.envelopeFrom || 'Empty' }}
+          </PropertyRow>
+          <PropertyRow label="Subject">{{ request.email.subject || 'No subject' }}</PropertyRow>
+        </template>
+        <template v-else>
+          <PropertyRow label="Host">
+            <span class="mono">{{ request.ip ?? 'Unknown address' }}</span>
+            <span v-if="request.origin.httpProtocol" class="ml-3">
+              {{ request.origin.httpProtocol }}
+            </span>
+          </PropertyRow>
+          <PropertyRow label="Location">
+            {{ location ?? 'Unknown' }}
+            <div v-if="request.origin.organization">{{ request.origin.organization }}</div>
+          </PropertyRow>
+        </template>
         <PropertyRow label="Date">
           {{ formatDate(request.receivedAt) }}
           (<RelativeDate :timestamp="request.receivedAt" />)

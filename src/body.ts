@@ -5,12 +5,16 @@ export interface DecodedBody {
 }
 
 export function decodeBody(bodyBase64: string, contentType: string | undefined): DecodedBody {
-  const bytes = Uint8Array.from(atob(bodyBase64), (char) => char.charCodeAt(0))
   try {
-    return { text: createDecoder(contentType).decode(bytes), isBinary: false }
+    const text = createDecoder(contentType).decode(decodeBase64(bodyBase64))
+    return { text, isBinary: false }
   } catch {
     return { text: bodyBase64, isBinary: true }
   }
+}
+
+export function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))
 }
 
 function createDecoder(contentType: string | undefined): TextDecoder {

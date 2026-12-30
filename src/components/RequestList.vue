@@ -13,6 +13,10 @@ const { requests, selectedId } = defineProps<{
 const emit = defineEmits<{ select: [requestId: string]; remove: [requestId: string] }>()
 
 const today = useToday()
+
+function senderOf({ ip, email }: RequestSummary): string {
+  return email ? email.from || 'Unknown sender' : (ip ?? 'Unknown address')
+}
 </script>
 
 <template>
@@ -40,9 +44,16 @@ const today = useToday()
         </span>
         <span
           class="block white-space-nowrap overflow-hidden text-overflow-ellipsis"
-          :title="request.ip ?? undefined"
+          :title="senderOf(request)"
         >
-          {{ request.ip ?? 'Unknown address' }}
+          {{ senderOf(request) }}
+        </span>
+        <span
+          v-if="request.email"
+          class="block white-space-nowrap overflow-hidden text-overflow-ellipsis"
+          :title="request.email.subject"
+        >
+          {{ request.email.subject || 'No subject' }}
         </span>
         <span class="secondary flex gap-3 text-sm">
           <span>{{ formatListDate(request.receivedAt, today) }}</span>

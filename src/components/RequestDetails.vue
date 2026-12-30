@@ -5,13 +5,17 @@ import AccordionHeader from 'primevue/accordionheader'
 import AccordionPanel from 'primevue/accordionpanel'
 import Button from 'primevue/button'
 import Message from 'primevue/message'
+import { computed } from 'vue'
 import { useRequestDetails } from '../composables/useRequestDetails'
+import EmailBody from './EmailBody.vue'
 import RequestBody from './RequestBody.vue'
 import RequestOverview from './RequestOverview.vue'
 
 const { sessionId, requestId } = defineProps<{ sessionId: string; requestId: string }>()
 
 const { status, details, retry } = useRequestDetails(sessionId, () => requestId)
+
+const kind = computed(() => (details.value?.email ? 'Email' : 'Request'))
 
 const SECTIONS = ['overview', 'content']
 </script>
@@ -36,15 +40,18 @@ const SECTIONS = ['overview', 'content']
   >
     <AccordionPanel value="overview">
       <AccordionHeader class="flex-row-reverse justify-content-end gap-2">
-        Request Details &amp; Headers
+        {{ kind }} Details &amp; Headers
       </AccordionHeader>
       <AccordionContent><RequestOverview :request="details" /></AccordionContent>
     </AccordionPanel>
     <AccordionPanel value="content">
       <AccordionHeader class="flex-row-reverse justify-content-end gap-2">
-        Request Content
+        {{ kind }} Content
       </AccordionHeader>
-      <AccordionContent><RequestBody :request="details" /></AccordionContent>
+      <AccordionContent>
+        <EmailBody v-if="details.email" :request="details" />
+        <RequestBody v-else :request="details" />
+      </AccordionContent>
     </AccordionPanel>
   </Accordion>
 </template>

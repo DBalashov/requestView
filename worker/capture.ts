@@ -28,6 +28,7 @@ export async function captureRequest(request: IncomingRequest): Promise<Captured
       organization: cf?.asOrganization ?? null,
     },
     headers: readHeaders(request),
+    email: null,
     body,
   }
 }

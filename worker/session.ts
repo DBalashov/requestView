@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { MAX_REQUESTS } from '../shared/api'
-import type { ApiError, RequestSummary, SessionEvent } from '../shared/api'
+import type { ApiError, EmailSummary, RequestSummary, SessionEvent } from '../shared/api'
 import { DEFAULT_RESPONSE } from '../shared/response'
 import type { ResponseSettings } from '../shared/response'
 import type { CapturedRequest } from './capture'
@@ -11,6 +11,7 @@ type SummaryRow = {
   ip: string | null
   received_at: number
   size: number
+  email: string | null
 }
 
 type RequestRow = SummaryRow & {
@@ -26,6 +27,11 @@ const RESPONSE_KEY = 'response'
 export class Session extends DurableObject<Env> {
   readonly #sql = this.ctx.storage.sql
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    this.#addMissingColumns()
+  }
+
   create(): void {
     this.#sql.exec(`
       CREATE TABLE IF NOT EXISTS requests (
@@ -38,7 +44,8 @@ export class Session extends DurableObject<Env> {
         size INTEGER NOT NULL,
         origin TEXT NOT NULL,
         headers TEXT NOT NULL,
-        body BLOB NOT NULL
+        body BLOB NOT NULL,
+        email TEXT
       )
     `)
   }
@@ -48,8 +55,8 @@ export class Session extends DurableObject<Env> {
     if (!this.#exists()) return null
 
     this.#sql.exec(
-      `INSERT INTO requests (id, method, url, ip, received_at, size, origin, headers, body)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO requests (id, method, url, ip, received_at, size, origin, headers, body, email)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       request.id,
       request.method,
       request.url,
@@ -59,6 +66,7 @@ export class Session extends DurableObject<Env> {
       JSON.stringify(request.origin),
       JSON.stringify(request.headers),
       request.body,
+      request.email && JSON.stringify(request.email),
     )
     this.#sql.exec(
       `DELETE FROM requests
@@ -66,8 +74,11 @@ export class Session extends DurableObject<Env> {
       MAX_REQUESTS,
     )
 
-    const { id, method, ip, receivedAt, size } = request
-    this.#broadcast({ type: 'request-captured', request: { id, method, ip, receivedAt, size } })
+    const { id, method, ip, receivedAt, size, email } = request
+    this.#broadcast({
+      type: 'request-captured',
+      request: { id, method, ip, receivedAt, size, email },
+    })
     return this.#response()
   }
 
@@ -76,7 +87,9 @@ export class Session extends DurableObject<Env> {
     if (!this.#exists()) return null
 
     return this.#sql
-      .exec<SummaryRow>('SELECT id, method, ip, received_at, size FROM requests ORDER BY seq DESC')
+      .exec<SummaryRow>(
+        'SELECT id, method, ip, received_at, size, email FROM requests ORDER BY seq DESC',
+      )
       .toArray()
       .map(toSummary)
   }
@@ -87,7 +100,7 @@ export class Session extends DurableObject<Env> {
 
     const [row] = this.#sql
       .exec<RequestRow>(
-        `SELECT id, method, url, ip, received_at, size, origin, headers, body
+        `SELECT id, method, url, ip, received_at, size, origin, headers, body, email
          FROM requests WHERE id = ?`,
         requestId,
       )
@@ -155,6 +168,16 @@ export class Session extends DurableObject<Env> {
     )
   }
 
+  /** Сессии, созданные до приёма писем, хранят таблицу без колонки `email`. */
+  #addMissingColumns(): void {
+    if (!this.#exists()) return
+
+    const hasEmail = this.#sql
+      .exec("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'email'")
+      .toArray().length
+    if (!hasEmail) this.#sql.exec('ALTER TABLE requests ADD COLUMN email TEXT')
+  }
+
   #broadcast(event: SessionEvent): void {
     const message = JSON.stringify(event)
     for (const socket of this.ctx.getWebSockets()) {
@@ -174,5 +197,6 @@ function toSummary(row: SummaryRow): RequestSummary {
     ip: row.ip,
     receivedAt: row.received_at,
     size: row.size,
+    email: row.email === null ? null : (JSON.parse(row.email) as EmailSummary),
   }
 }
