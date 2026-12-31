@@ -52,7 +52,7 @@ export class Session extends DurableObject<Env> {
 
   /** Возвращает, чем ответить отправителю; `null`, если такой сессии нет. */
   capture(request: CapturedRequest): ResponseSettings | null {
-    if (!this.#exists()) return null
+    if (!this.exists()) return null
 
     this.#sql.exec(
       `INSERT INTO requests (id, method, url, ip, received_at, size, origin, headers, body, email)
@@ -84,7 +84,7 @@ export class Session extends DurableObject<Env> {
 
   /** Новые сверху; `null`, если такой сессии нет. */
   list(): RequestSummary[] | null {
-    if (!this.#exists()) return null
+    if (!this.exists()) return null
 
     return this.#sql
       .exec<SummaryRow>(
@@ -96,7 +96,7 @@ export class Session extends DurableObject<Env> {
 
   /** `null`, если нет сессии или запроса в ней. */
   get(requestId: string): CapturedRequest | null {
-    if (!this.#exists()) return null
+    if (!this.exists()) return null
 
     const [row] = this.#sql
       .exec<RequestRow>(
@@ -118,7 +118,7 @@ export class Session extends DurableObject<Env> {
 
   /** `false`, если нет сессии или запроса в ней. */
   remove(requestId: string): boolean {
-    if (!this.#exists()) return false
+    if (!this.exists()) return false
 
     const deleted = this.#sql
       .exec('DELETE FROM requests WHERE id = ? RETURNING id', requestId)
@@ -131,12 +131,12 @@ export class Session extends DurableObject<Env> {
 
   /** `null`, если такой сессии нет. */
   getResponse(): ResponseSettings | null {
-    return this.#exists() ? this.#response() : null
+    return this.exists() ? this.#response() : null
   }
 
   /** `false`, если такой сессии нет. */
   setResponse(response: ResponseSettings): boolean {
-    if (!this.#exists()) return false
+    if (!this.exists()) return false
 
     this.ctx.storage.kv.put(RESPONSE_KEY, response)
     this.#broadcast({ type: 'response-changed', response })
@@ -149,7 +149,7 @@ export class Session extends DurableObject<Env> {
 
   /** Подключение вкладки по WebSocket. */
   override fetch(): Response {
-    if (!this.#exists()) {
+    if (!this.exists()) {
       return Response.json({ error: 'session_not_found' } satisfies ApiError, { status: 404 })
     }
 
@@ -160,7 +160,7 @@ export class Session extends DurableObject<Env> {
   }
 
   /** Таблицу создаёт только `create()`, поэтому обращение к чужому GUID ничего не записывает. */
-  #exists(): boolean {
+  exists(): boolean {
     return (
       this.#sql
         .exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'requests'")
@@ -170,7 +170,7 @@ export class Session extends DurableObject<Env> {
 
   /** Сессии, созданные до приёма писем, хранят таблицу без колонки `email`. */
   #addMissingColumns(): void {
-    if (!this.#exists()) return
+    if (!this.exists()) return
 
     const hasEmail = this.#sql
       .exec("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'email'")

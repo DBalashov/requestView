@@ -1,4 +1,4 @@
-import type { RequestDetails, RequestSummary } from '../shared/api'
+import type { RequestDetails, RequestSummary, SessionEmail } from '../shared/api'
 import type { ResponseSettings } from '../shared/response'
 
 export class NotFoundError extends Error {}
@@ -20,6 +20,11 @@ export function fetchResponseSettings(
   signal: AbortSignal,
 ): Promise<ResponseSettings> {
   return getJson(`/api/sessions/${sessionId}/response`, signal)
+}
+
+export async function fetchEmailAddress(sessionId: string, signal: AbortSignal): Promise<string> {
+  const { address } = await getJson<SessionEmail>(`/api/sessions/${sessionId}/email`, signal)
+  return address
 }
 
 export async function saveResponseSettings(

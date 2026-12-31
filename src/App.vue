@@ -15,7 +15,8 @@ import { useSession } from './composables/useSession'
 const sessionId = parseSessionPath(location.pathname)
 if (!sessionId) throw new Error('The page must be opened at /{guid}')
 
-const { status, requests, response, retry, remove, saveResponse } = useSession(sessionId)
+const { status, requests, response, emailAddress, retry, remove, saveResponse } =
+  useSession(sessionId)
 const toast = useToast()
 
 const selectedId = shallowRef<string | null>(null)
@@ -72,7 +73,7 @@ function showError(summary: string) {
     <main ref="main" class="flex-1 min-w-0 md:overflow-y-auto">
       <RequestDetails v-if="selectedId" :session-id="sessionId" :request-id="selectedId" />
       <div v-else class="p-4">
-        <SessionAddresses :session-id="sessionId" />
+        <SessionAddresses :session-id="sessionId" :email-address="emailAddress" />
       </div>
     </main>
   </div>

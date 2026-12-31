@@ -4,6 +4,7 @@ import { DEFAULT_RESPONSE } from '../../shared/response'
 import type { ResponseSettings } from '../../shared/response'
 import {
   deleteRequest,
+  fetchEmailAddress,
   fetchRequests,
   fetchResponseSettings,
   NotFoundError,
@@ -15,10 +16,11 @@ import { useSessionSocket } from './useSessionSocket'
 
 export type SessionStatus = 'loading' | 'ready' | 'not-found' | 'error'
 
-/** Список запросов и настройки ответа сессии, которые обновляются сами. */
+/** Почтовый адрес сессии, а также список запросов и настройки ответа, которые обновляются сами. */
 export function useSession(sessionId: string) {
   const status = shallowRef<SessionStatus>('loading')
   const state = shallowRef<SessionState>({ requests: [], response: DEFAULT_RESPONSE })
+  const emailAddress = shallowRef('')
 
   let loading: AbortController | undefined
   /** Случилось, пока грузилась сессия: в её снимок могло не попасть. */
@@ -39,11 +41,14 @@ export function useSession(sessionId: string) {
     eventsWhileLoading = []
 
     try {
-      const [requests, response] = await Promise.all([
+      const [requests, response, address] = await Promise.all([
         fetchRequests(sessionId, controller.signal),
         fetchResponseSettings(sessionId, controller.signal),
+        // Адрес не меняется, при переподключении он уже известен.
+        emailAddress.value || fetchEmailAddress(sessionId, controller.signal),
       ])
       if (controller.signal.aborted) return
+      emailAddress.value = address
       state.value = eventsWhileLoading.reduce(applyEvent, { requests, response })
       status.value = 'ready'
       socket.connect()
@@ -92,6 +97,7 @@ export function useSession(sessionId: string) {
     status: readonly(status),
     requests: computed(() => state.value.requests),
     response: computed(() => state.value.response),
+    emailAddress: readonly(emailAddress),
     retry,
     remove,
     saveResponse,

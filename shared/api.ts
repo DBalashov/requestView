@@ -54,6 +54,11 @@ export interface RequestDetails extends RequestSummary {
   bodyBase64: string
 }
 
+/** Почтовый адрес сессии. */
+export interface SessionEmail {
+  address: string
+}
+
 /** Сообщение WebSocket. */
 export type SessionEvent =
   | { type: 'request-captured'; request: RequestSummary }

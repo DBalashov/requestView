@@ -1,12 +1,14 @@
-import type { ApiError, ApiErrorCode, RequestDetails } from '../shared/api'
-import { parseApiPath, parseSessionEmailAddress, parseSessionPath } from '../shared/routes'
+import type { ApiError, ApiErrorCode, RequestDetails, SessionEmail } from '../shared/api'
+import { parseApiPath, parseSessionPath } from '../shared/routes'
 import type { ApiRoute } from '../shared/routes'
 import { forbidsBody, isJson, isResponseStatus } from '../shared/response'
 import type { ResponseSettings } from '../shared/response'
 import { captureRequest, MAX_BODY_BYTES, readBody } from './capture'
 import type { IncomingRequest } from './capture'
 import { captureEmail } from './email'
+import { claimMailbox, findSessionByEmail, getEmailAddress } from './mailbox'
 
+export { Mailbox } from './mailbox'
 export { Session } from './session'
 
 // В ответах API лежат чужие данные, в том числе пароли и токены.
@@ -19,6 +21,7 @@ const API_METHODS: Record<ApiRoute['kind'], readonly string[]> = {
   list: ['GET'],
   request: ['GET', 'DELETE'],
   response: ['GET', 'PUT'],
+  email: ['GET'],
 }
 
 export default {
@@ -56,7 +59,7 @@ export default {
    * отвечает временным отказом, и письмо придёт ещё раз.
    */
   async email(message, env): Promise<void> {
-    const sessionId = parseSessionEmailAddress(message.to)
+    const sessionId = await findSessionByEmail(message.to, env)
     if (!sessionId) return message.setReject(UNKNOWN_ADDRESS)
     if (message.rawSize > MAX_BODY_BYTES) return message.setReject('Message is too large')
 
@@ -77,7 +80,10 @@ function redirectToHttps(request: IncomingRequest): Response {
 }
 
 async function createSession(env: Env): Promise<Response> {
-  const sessionId = crypto.randomUUID()
+  let sessionId: string
+  do sessionId = crypto.randomUUID()
+  while (!(await claimMailbox(sessionId, env)))
+
   await env.SESSIONS.getByName(sessionId).create()
   return new Response(null, { status: 302, headers: { Location: `/${sessionId}`, ...NO_STORE } })
 }
@@ -128,6 +134,13 @@ async function handleApi(route: ApiRoute, request: IncomingRequest, env: Env): P
       return response
         ? Response.json(response, { headers: NO_STORE })
         : apiError('session_not_found', 404)
+    }
+
+    case 'email': {
+      if (!(await session.exists())) return apiError('session_not_found', 404)
+
+      const address = await getEmailAddress(route.sessionId, env)
+      return Response.json({ address } satisfies SessionEmail, { headers: NO_STORE })
     }
 
     case 'request': {

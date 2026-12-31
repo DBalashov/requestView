@@ -1,10 +1,9 @@
 import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MAX_REQUESTS } from '../shared/api'
-import type { RequestDetails, RequestSummary, SessionEvent } from '../shared/api'
+import type { RequestDetails, RequestSummary, SessionEmail, SessionEvent } from '../shared/api'
 import type { ResponseSettings } from '../shared/response'
-import { sessionEmailAddress } from '../shared/routes'
 import { MAX_BODY_BYTES } from './capture'
 import worker from './index'
 
@@ -30,6 +29,11 @@ async function list(sessionId: string): Promise<RequestSummary[]> {
 
 async function details(sessionId: string, requestId: string): Promise<RequestDetails> {
   return (await call(`/api/sessions/${sessionId}/requests/${requestId}`)).json()
+}
+
+async function emailAddress(sessionId: string): Promise<string> {
+  const response = await call(`/api/sessions/${sessionId}/email`)
+  return (await response.json<SessionEmail>()).address
 }
 
 /** Доставляет письмо в Worker; возвращает причину отказа или `null`, если письмо принято. */
@@ -418,7 +422,7 @@ describe('письма', () => {
 
   it('сохраняет исходник без изменений, а отправителя и тему раскодирует', async () => {
     const session = await createSession()
-    expect(await sendEmail(sessionEmailAddress(session), EMAIL)).toBeNull()
+    expect(await sendEmail(await emailAddress(session), EMAIL)).toBeNull()
 
     const [summary] = await list(session)
     expect(summary).toMatchObject({
@@ -433,13 +437,13 @@ describe('письма', () => {
     })
 
     const saved = await details(session, summary!.id)
-    expect(saved.url).toBe(sessionEmailAddress(session))
+    expect(saved.url).toBe(await emailAddress(session))
     expect(new TextDecoder().decode(Uint8Array.fromBase64(saved.bodyBase64))).toBe(EMAIL)
   })
 
   it('сохраняет порядок заголовков и не выдаёт присланные за заголовки Cloudflare', async () => {
     const session = await createSession()
-    await sendEmail(sessionEmailAddress(session), EMAIL)
+    await sendEmail(await emailAddress(session), EMAIL)
 
     const [summary] = await list(session)
     const { headers } = await details(session, summary!.id)
@@ -460,7 +464,7 @@ describe('письма', () => {
     ['пустое', '', '', ''],
   ])('принимает письмо %s', async (_, source, envelopeFrom, from) => {
     const session = await createSession()
-    expect(await sendEmail(sessionEmailAddress(session), source, envelopeFrom)).toBeNull()
+    expect(await sendEmail(await emailAddress(session), source, envelopeFrom)).toBeNull()
 
     const [summary] = await list(session)
     expect(summary!.email).toMatchObject({ from, envelopeFrom })
@@ -468,7 +472,14 @@ describe('письма', () => {
 
   it('не различает регистр адреса и не зависит от домена', async () => {
     const session = await createSession()
-    expect(await sendEmail(`${session.toUpperCase()}@mail.example.com`, EMAIL)).toBeNull()
+    const name = session.slice(0, 8).toUpperCase()
+    expect(await sendEmail(`${name}@mail.example.com`, EMAIL)).toBeNull()
+    expect(await list(session)).toHaveLength(1)
+  })
+
+  it('принимает и длинный адрес с GUID целиком', async () => {
+    const session = await createSession()
+    expect(await sendEmail(`${session}@wh.sapp.gratis`, EMAIL)).toBeNull()
     expect(await list(session)).toHaveLength(1)
   })
 
@@ -476,6 +487,8 @@ describe('письма', () => {
     ['адрес без GUID', 'info@wh.sapp.gratis'],
     ['GUID с лишними символами', `x${UNKNOWN_SESSION}@wh.sapp.gratis`],
     ['несуществующую сессию', `${UNKNOWN_SESSION}@wh.sapp.gratis`],
+    ['свободный короткий адрес', '00000000@wh.sapp.gratis'],
+    ['слишком короткий адрес', '0000000@wh.sapp.gratis'],
   ])('отклоняет %s', async (_, address) => {
     expect(await sendEmail(address, EMAIL)).toBe('Address does not exist')
     expect((await call(`/api/sessions/${UNKNOWN_SESSION}/requests`)).status).toBe(404)
@@ -483,7 +496,7 @@ describe('письма', () => {
 
   it('принимает письмо предельного размера и отклоняет большее', async () => {
     const session = await createSession()
-    const address = sessionEmailAddress(session)
+    const address = await emailAddress(session)
 
     expect(await sendEmail(address, new Uint8Array(MAX_BODY_BYTES))).toBeNull()
     expect(await sendEmail(address, new Uint8Array(MAX_BODY_BYTES + 1))).toBe('Message is too large')
@@ -494,7 +507,7 @@ describe('письма', () => {
     const session = await createSession()
     const source = 'a:\n'.repeat(40_000)
 
-    expect(await sendEmail(sessionEmailAddress(session), source)).toBeNull()
+    expect(await sendEmail(await emailAddress(session), source)).toBeNull()
     const [summary] = await list(session)
     expect(summary!.email).toEqual({
       from: 'bounce@example.com',
@@ -510,13 +523,68 @@ describe('письма', () => {
       body: JSON.stringify({ status: 500, body: '' }),
     })
     await post(session, 'x')
-    expect(await sendEmail(sessionEmailAddress(session), EMAIL)).toBeNull()
+    expect(await sendEmail(await emailAddress(session), EMAIL)).toBeNull()
 
     const requests = await list(session)
     expect(requests.map(({ method, email }) => [method, email !== null])).toEqual([
       ['EMAIL', true],
       ['POST', false],
     ])
+  })
+})
+
+describe('почтовый адрес сессии', () => {
+  it('состоит из первых восьми символов GUID', async () => {
+    const session = await createSession()
+    expect(await emailAddress(session)).toBe(`${session.slice(0, 8)}@wh.sapp.gratis`)
+  })
+
+  it('не выдаётся несуществующей сессии', async () => {
+    const response = await call(`/api/sessions/${UNKNOWN_SESSION}/email`)
+    expect(response.status).toBe(404)
+    expect(await env.MAILBOXES.getByName('00000000').getSessionId()).toBeNull()
+  })
+
+  it('не повторяется: новая сессия с занятым началом GUID получает другой', async () => {
+    const taken = await createSession()
+    const twin = `${taken.slice(0, 8)}-0000-4000-8000-000000000000` as const
+    const free = crypto.randomUUID()
+    const randomUUID = vi.spyOn(crypto, 'randomUUID')
+    randomUUID.mockReturnValueOnce(twin as typeof free).mockReturnValueOnce(free)
+
+    expect(await createSession()).toBe(free)
+    randomUUID.mockRestore()
+
+    await sendEmail(await emailAddress(taken), 'Subject: x')
+    expect(await list(taken)).toHaveLength(1)
+    expect((await call(`/api/sessions/${twin}/requests`)).status).toBe(404)
+  })
+
+  // Так выглядят сессии, созданные до коротких адресов.
+  async function createOldSession(sessionId: string = crypto.randomUUID()): Promise<string> {
+    await env.SESSIONS.getByName(sessionId).create()
+    return sessionId
+  }
+
+  it('закрепляется за старой сессией, когда её открывают', async () => {
+    const session = await createOldSession()
+    const short = `${session.slice(0, 8)}@wh.sapp.gratis`
+    expect(await sendEmail(short, 'Subject: x')).toBe('Address does not exist')
+
+    expect(await emailAddress(session)).toBe(short)
+    expect(await sendEmail(short, 'Subject: x')).toBeNull()
+    expect(await list(session)).toHaveLength(1)
+  })
+
+  it('остаётся длинным, если короткий уже занят', async () => {
+    const owner = await createSession()
+    const session = await createOldSession(`${owner.slice(0, 8)}-0000-4000-8000-000000000000`)
+    const address = await emailAddress(session)
+    expect(address).toBe(`${session}@wh.sapp.gratis`)
+
+    expect(await sendEmail(address, 'Subject: x')).toBeNull()
+    expect(await list(session)).toHaveLength(1)
+    expect(await list(owner)).toEqual([])
   })
 })
 
@@ -533,7 +601,7 @@ describe('сессия, созданная до приёма писем', () => 
     await evictDurableObject(stub)
 
     expect(await list(session)).toEqual(before)
-    expect(await sendEmail(sessionEmailAddress(session), 'Subject: new\n\nbody')).toBeNull()
+    expect(await sendEmail(await emailAddress(session), 'Subject: new\n\nbody')).toBeNull()
     expect((await list(session)).map(({ method }) => method)).toEqual(['EMAIL', 'POST'])
   })
 })
